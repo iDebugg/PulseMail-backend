@@ -81,30 +81,34 @@ db.exec(`
   );
 `);
 
-// ─── Brevo transactional email API ───
-const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
+// ─── Resend transactional email API ───
+const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
 
 function parseAddressList(value) {
   if (!value) return [];
   return (Array.isArray(value) ? value : String(value).split(","))
-    .map(item => typeof item === "string" ? item.trim() : item)
-    .filter(Boolean)
-    .map(item => typeof item === "string" ? { email: item } : item);
+    .map(item => String(item).trim())
+    .filter(Boolean);
 }
 
-async function sendViaBrevo({ from, to, cc, bcc, subject, html }) {
-  const payload = { sender: from, to: parseAddressList(to), subject, htmlContent: html };
+// Resend expects "Display Name <email@domain>"; strip characters that would break that format.
+function formatFrom({ name, email }) {
+  const safeName = String(name || "").replace(/[<>"\r\n]/g, "").trim();
+  return safeName ? `${safeName} <${email}>` : email;
+}
+
+async function sendViaResend({ from, to, cc, bcc, subject, html }) {
+  const payload = { from: formatFrom(from), to: parseAddressList(to), subject, html };
   const ccList = parseAddressList(cc);
   const bccList = parseAddressList(bcc);
   if (ccList.length) payload.cc = ccList;
   if (bccList.length) payload.bcc = bccList;
 
-  const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+  const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "Accept": "application/json",
-      "api-key": BREVO_API_KEY,
+      "Authorization": `Bearer ${RESEND_API_KEY}`,
     },
     body: JSON.stringify(payload),
   });
@@ -123,11 +127,11 @@ async function sendViaBrevo({ from, to, cc, bcc, subject, html }) {
   return data;
 }
 
-if (BREVO_API_KEY) {
-  console.log("✅ Brevo API key configured — real emails will be sent via HTTP API\n");
+if (RESEND_API_KEY) {
+  console.log("✅ Resend API key configured — real emails will be sent via HTTP API\n");
 } else {
-  console.log("⚠️  No Brevo API key found. Email sending will be simulated.");
-  console.log("   Set BREVO_API_KEY in your environment variables.\n");
+  console.log("⚠️  No Resend API key found. Email sending will be simulated.");
+  console.log("   Set RESEND_API_KEY in your environment variables.\n");
 }
 
 // ─── Auth Middleware ───
@@ -354,12 +358,12 @@ app.post("/api/email/send", auth, async (req, res) => {
     let status = "sent";
     let errorMessage = null;
 
-    if (BREVO_API_KEY) {
+    if (RESEND_API_KEY) {
       try {
-        const result = await sendViaBrevo({
+        const result = await sendViaResend({
           from: {
             name: senderName || req.userName,
-            email: fromEmail || process.env.DEFAULT_FROM_EMAIL || "hello@mailingsupport.online",
+            email: fromEmail || process.env.DEFAULT_FROM_EMAIL || "hello@supportpulsemail.online",
           },
           to: recipients,
           cc: cc || undefined,
@@ -367,7 +371,7 @@ app.post("/api/email/send", auth, async (req, res) => {
           subject: resolvedSubject,
           html,
         });
-        console.log(`📧 Email sent to ${to} — ID: ${result.messageId || "accepted"}`);
+        console.log(`📧 Email sent to ${to} — Resend ID: ${result.id || "accepted"}`);
       } catch (mailErr) {
         status = "failed";
         errorMessage = mailErr.message;
