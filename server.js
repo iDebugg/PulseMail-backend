@@ -83,6 +83,16 @@ db.exec(`
 
 // ─── Resend transactional email API ───
 const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
+const DEFAULT_FROM_EMAIL = process.env.DEFAULT_FROM_EMAIL || "hello@supportpulsemail.online";
+const SENDING_DOMAIN = DEFAULT_FROM_EMAIL.split("@")[1].toLowerCase();
+
+// Only addresses on the verified sending domain are accepted by Resend.
+// Anything else (old domain, gmail, typos) falls back to the default sender.
+function resolveFromEmail(requested) {
+  const email = String(requested || "").trim().toLowerCase();
+  const domain = email.split("@")[1];
+  return domain === SENDING_DOMAIN ? email : DEFAULT_FROM_EMAIL;
+}
 
 function parseAddressList(value) {
   if (!value) return [];
@@ -355,6 +365,7 @@ app.post("/api/email/send", auth, async (req, res) => {
       support,
     });
 
+    const senderEmail = resolveFromEmail(fromEmail);
     let status = "sent";
     let errorMessage = null;
 
@@ -363,7 +374,7 @@ app.post("/api/email/send", auth, async (req, res) => {
         const result = await sendViaResend({
           from: {
             name: senderName || req.userName,
-            email: fromEmail || process.env.DEFAULT_FROM_EMAIL || "hello@supportpulsemail.online",
+            email: senderEmail,
           },
           to: recipients,
           cc: cc || undefined,
@@ -389,7 +400,7 @@ app.post("/api/email/send", auth, async (req, res) => {
     `);
 
     for (const recipient of recipients) {
-      insertEmail.run(req.userId, recipient, cc || "", bcc || "", resolvedSubject, body, senderName || req.userName, fromEmail || req.userEmail, status, errorMessage);
+      insertEmail.run(req.userId, recipient, cc || "", bcc || "", resolvedSubject, body, senderName || req.userName, senderEmail, status, errorMessage);
     }
 
     if (status === "failed") {
