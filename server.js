@@ -211,13 +211,6 @@ function buildEmailHTML({ senderName, subject, body, cta, brandColor, firstName,
           <table width="100%" cellpadding="0" cellspacing="0">
             ${bodyHTML}
           </table>
-          <!-- CTA -->
-          ${cta ? `
-          <table cellpadding="0" cellspacing="0" style="margin:28px 0">
-            <tr><td style="background:${color};border-radius:8px;padding:14px 36px">
-              <a href="#" style="color:#ffffff;font-size:15px;font-weight:700;text-decoration:none;letter-spacing:0.02em">${cta}</a>
-            </td></tr>
-          </table>` : ""}
           <!-- Footer -->
           <div style="border-top:1px solid #e5e7eb;padding-top:20px;margin-top:24px;font-size:12px;color:#9ca3af;line-height:1.6">
             This email was sent by <strong style="color:#6b7280">${senderName}</strong>. If you believe you received this in error, please contact our support team.
@@ -372,7 +365,6 @@ app.post("/api/email/send", auth, async (req, res) => {
     const plainText =
       `Hi ${firstName},\n\n` +
       String(body || "").replace(/\r/g, "").trim() +
-      (cta ? `\n\n${cta}` : "") +
       `\n\n— ${senderName || req.userName}`;
 
     let status = "sent";
