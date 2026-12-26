@@ -83,7 +83,7 @@ db.exec(`
 
 // ─── Resend transactional email API ───
 const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
-const DEFAULT_FROM_EMAIL = process.env.DEFAULT_FROM_EMAIL || "hello@supportpulsemail.online";
+const DEFAULT_FROM_EMAIL = process.env.DEFAULT_FROM_EMAIL || "hello@assistdsk.com";
 const SENDING_DOMAIN = DEFAULT_FROM_EMAIL.split("@")[1].toLowerCase();
 
 // Only addresses on the verified sending domain are accepted by Resend.
@@ -107,8 +107,9 @@ function formatFrom({ name, email }) {
   return safeName ? `${safeName} <${email}>` : email;
 }
 
-async function sendViaResend({ from, to, cc, bcc, subject, html }) {
+async function sendViaResend({ from, to, cc, bcc, subject, html, text }) {
   const payload = { from: formatFrom(from), to: parseAddressList(to), subject, html };
+  if (text) payload.text = text;
   const ccList = parseAddressList(cc);
   const bccList = parseAddressList(bcc);
   if (ccList.length) payload.cc = ccList;
@@ -366,6 +367,14 @@ app.post("/api/email/send", auth, async (req, res) => {
     });
 
     const senderEmail = resolveFromEmail(fromEmail);
+
+    // Plain-text alternative — emails without a text part score higher as spam.
+    const plainText =
+      `Hi ${firstName},\n\n` +
+      String(body || "").replace(/\r/g, "").trim() +
+      (cta ? `\n\n${cta}` : "") +
+      `\n\n— ${senderName || req.userName}`;
+
     let status = "sent";
     let errorMessage = null;
 
@@ -381,6 +390,7 @@ app.post("/api/email/send", auth, async (req, res) => {
           bcc: bcc || undefined,
           subject: resolvedSubject,
           html,
+          text: plainText,
         });
         console.log(`📧 Email sent to ${to} — Resend ID: ${result.id || "accepted"}`);
       } catch (mailErr) {
