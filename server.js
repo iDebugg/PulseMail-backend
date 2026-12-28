@@ -81,7 +81,10 @@ db.exec(`
   );
 `);
 
-// ─── Resend transactional email API ───
+// ─── Transactional email providers ───
+// Postmark is preferred when POSTMARK_API_TOKEN is set; Resend is the fallback.
+const POSTMARK_API_TOKEN = process.env.POSTMARK_API_TOKEN || "";
+const POSTMARK_MESSAGE_STREAM = process.env.POSTMARK_MESSAGE_STREAM || "outbound";
 const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
 const DEFAULT_FROM_EMAIL = process.env.DEFAULT_FROM_EMAIL || "hello@assistdsk.com";
 const SENDING_DOMAIN = DEFAULT_FROM_EMAIL.split("@")[1].toLowerCase();
@@ -138,11 +141,53 @@ async function sendViaResend({ from, to, cc, bcc, subject, html, text }) {
   return data;
 }
 
-if (RESEND_API_KEY) {
-  console.log("✅ Resend API key configured — real emails will be sent via HTTP API\n");
+// Postmark expects comma-separated recipient strings and PascalCase fields.
+async function sendViaPostmark({ from, to, cc, bcc, subject, html, text }) {
+  const payload = {
+    From: formatFrom(from),
+    To: parseAddressList(to).join(","),
+    Subject: subject,
+    HtmlBody: html,
+    MessageStream: POSTMARK_MESSAGE_STREAM,
+  };
+  if (text) payload.TextBody = text;
+  const ccList = parseAddressList(cc);
+  const bccList = parseAddressList(bcc);
+  if (ccList.length) payload.Cc = ccList.join(",");
+  if (bccList.length) payload.Bcc = bccList.join(",");
+
+  const res = await fetch("https://api.postmarkapp.com/email", {
+    method: "POST",
+    headers: {
+      "Accept": "application/json",
+      "Content-Type": "application/json",
+      "X-Postmark-Server-Token": POSTMARK_API_TOKEN,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const responseText = await res.text();
+  let data;
+  try {
+    data = responseText ? JSON.parse(responseText) : {};
+  } catch {
+    data = { Message: responseText };
+  }
+  if (!res.ok) {
+    const detail = data.Message || data.ErrorCode || responseText || `HTTP ${res.status}`;
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  // Normalize to { id } so callers can log it like Resend's response.
+  return { id: data.MessageID };
+}
+
+if (POSTMARK_API_TOKEN) {
+  console.log(`✅ Postmark configured — real emails will be sent via Postmark (stream: ${POSTMARK_MESSAGE_STREAM})\n`);
+} else if (RESEND_API_KEY) {
+  console.log("✅ Resend API key configured — real emails will be sent via Resend\n");
 } else {
-  console.log("⚠️  No Resend API key found. Email sending will be simulated.");
-  console.log("   Set RESEND_API_KEY in your environment variables.\n");
+  console.log("⚠️  No email provider configured. Email sending will be simulated.");
+  console.log("   Set POSTMARK_API_TOKEN (preferred) or RESEND_API_KEY in your environment.\n");
 }
 
 // ─── Auth Middleware ───
@@ -370,9 +415,11 @@ app.post("/api/email/send", auth, async (req, res) => {
     let status = "sent";
     let errorMessage = null;
 
-    if (RESEND_API_KEY) {
+    if (POSTMARK_API_TOKEN || RESEND_API_KEY) {
+      const provider = POSTMARK_API_TOKEN ? "Postmark" : "Resend";
+      const sendFn = POSTMARK_API_TOKEN ? sendViaPostmark : sendViaResend;
       try {
-        const result = await sendViaResend({
+        const result = await sendFn({
           from: {
             name: senderName || req.userName,
             email: senderEmail,
@@ -384,11 +431,11 @@ app.post("/api/email/send", auth, async (req, res) => {
           html,
           text: plainText,
         });
-        console.log(`📧 Email sent to ${to} — Resend ID: ${result.id || "accepted"}`);
+        console.log(`📧 Email sent to ${to} via ${provider} — ID: ${result.id || "accepted"}`);
       } catch (mailErr) {
         status = "failed";
         errorMessage = mailErr.message;
-        console.error(`❌ Email failed to ${to}:`, mailErr.message);
+        console.error(`❌ Email failed to ${to} via ${provider}:`, mailErr.message);
       }
     } else {
       console.log(`📧 [SIMULATED] Email to ${to} — Subject: "${subject}"`);
